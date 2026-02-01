@@ -1,0 +1,243 @@
+import sys
+import time
+import requests
+from web3 import Web3
+
+RED = '\033[91m'
+GREEN = '\033[92m'
+YELLOW = '\033[93m'
+CYAN = '\033[96m'
+PURPLE = '\033[95m'
+ENDC = '\033[0m'
+
+def hacker_print(text, delay=0.02):
+for char in text:
+sys.stdout.write(char)
+sys.stdout.flush()
+time.sleep(delay)
+print()
+
+def show_banner():
+print(f"""
+{RED}███████╗██╗░░░██╗███████╗██████╗░░█████╗░██╗░░██╗███████╗██████╗░
+{RED}██╔════╝██║░░░██║██╔════╝██╔══██╗██╔══██╗██║░██╔╝██╔════╝██╔══██╗
+{RED}█████╗░░╚██╗░██╔╝█████╗░░██████╔╝██║░░██║█████═╝░█████╗░░██████╔╝
+{PURPLE}██╔══╝░░░╚████╔╝░██╔══╝░░██╔══██╗██║░░██║██╔═██╗░██╔══╝░░██╔══██╗
+{PURPLE}███████╗░░╚██╔╝░░███████╗██║░░██║╚█████╔╝██║░╚██╗███████╗██║░░██║
+{CYAN}╚══════╝░░░╚═╝░░░╚══════╝╚═╝░░╚═╝░╚════╝░╚═╝░░╚═╝╚══════╝╚═╝░░╚═╝
+{YELLOW}============================================================
+{YELLOW}🔥 FLASHBTCLEGIT2 FLASH EXODUS 🔥
+{YELLOW}Support: ETH • BSC • POLYGON • BTC • LTC
+{YELLOW}============================================================{ENDC}
+""")
+
+# ======================
+# EVM CHAINS — USING PUBLIC & PERMISSIVE RPCs
+# ======================
+def send_evm_transaction(chain, token, private_key, to_address, amount):
+if chain == "eth":
+rpc_url = "https://ethereum-rpc.publicnode.com"
+gas_price = Web3.to_wei(0.1, 'gwei')
+chain_id = 1
+elif chain == "bsc":
+rpc_url = "https://bsc-rpc.publicnode.com"
+gas_price = Web3.to_wei(1, 'gwei')
+chain_id = 56
+else:
+rpc_url = "https://polygon-rpc.com"
+gas_price = Web3.to_wei(30, 'gwei')
+chain_id = 137
+
+web3 = Web3(Web3.HTTPProvider(rpc_url, request_kwargs={'timeout': 15}))
+if not web3.is_connected():
+raise Exception(f"Failed to connect to {chain.upper()} RPC")
+
+if private_key.startswith('0x'):
+private_key = private_key[2:]
+account = web3.eth.account.from_key(private_key)
+sender = account.address
+to_address = web3.to_checksum_address(to_address)
+nonce = web3.eth.get_transaction_count(sender, 'pending')
+
+token_config = {
+"eth": {
+"USDT": ("0xdAC17F958D2ee523a2206206994597C13D831ec7", 6),
+"USDC": ("0xA0b86991c6218b36c1d19D4a2e9Eb0cE3606EB48", 6),
+"WBTC": ("0x2260FAC5E5542a773Aa44fBCfeDf7C193bc2C599", 8)
+},
+"bsc": {
+"USDT": ("0x55d398326f99059fF775485246999027B3197955", 18)
+},
+"polygon": {
+"USDT": ("0xc2132D05D31c914a87C6611C10748AEb04B58e8F", 6)
+}
+}
+
+if token in ["ETH", "BNB", "MATIC"]:
+value = web3.to_wei(amount, 'ether')
+tx = {
+'to': to_address,
+'value': value,
+'gas': 21000,
+'gasPrice': gas_price,
+'nonce': nonce,
+'chainId': chain_id,
+}
+else:
+if chain not in token_config or token not in token_config[chain]:
+raise Exception(f"{token} not supported on {chain}")
+
+token_addr, decimals = token_config[chain][token]
+amount_wei = int(amount * (10 ** decimals))
+data = "0xa9059cbb" + to_address[2:].zfill(64) + hex(amount_wei)[2:].zfill(64)
+tx = {
+'to': web3.to_checksum_address(token_addr),
+'value': 0,
+'gas': 60000,
+'gasPrice': gas_price,
+'nonce': nonce,
+'data': data,
+'chainId': chain_id,
+}
+
+signed = web3.eth.account.sign_transaction(tx, private_key)
+tx_hash = web3.eth.send_raw_transaction(signed.raw_transaction)
+return web3.to_hex(tx_hash)
+
+# ======================
+# BTC & LTC — BLOCKCYPHER (REAL UNCONFIRMED TX)
+# ======================
+def send_btc_ltc_transaction(coin, api_key, wif_key, to_address, amount):
+explorers = {'btc': 'https://mempool.space/tx/', 'ltc': 'https://live.blockcypher.com/ltc/tx/'}
+
+try:
+url = f"https://api.blockcypher.com/v1/{coin}/main/addrs/{wif_key}/full?token={api_key}"
+response = requests.get(url, timeout=15)
+if response.status_code != 200:
+raise Exception(f"API error: {response.text}")
+
+data = response.json()
+if 'txrefs' not in data:
+raise Exception("No UTXOs found. Fund this address first!")
+
+utxos = []
+total_sat = 0
+for txref in data['txrefs']:
+if txref['confirmations'] > 0 and 'spent' not in txref:
+utxos.append({
+'txid': txref['tx_hash'],
+'vout': txref['tx_output_n'],
+'value': txref['value']
+})
+total_sat += txref['value']
+
+if not utxos:
+raise Exception("No spendable UTXOs")
+
+send_sat = int(amount * 100_000_000)
+if total_sat < send_sat:
+raise Exception(f"Insufficient balance. Have {total_sat/1e8} {coin.upper()}")
+
+inputs = [{'prev_hash': u['txid'], 'output_index': u['vout']} for u in utxos]
+outputs = [{'address': to_address, 'value': send_sat}]
+
+tx_data = {
+'inputs': inputs,
+'outputs': outputs,
+'preference': 'low',
+'fee': 100
+}
+
+create_url = f"https://api.blockcypher.com/v1/{coin}/main/txs/new?token={api_key}"
+create_resp = requests.post(create_url, json=tx_data, timeout=15)
+if create_resp.status_code != 201:
+raise Exception(f"Create TX failed: {create_resp.text}")
+
+unsigned_tx = create_resp.json()
+unsigned_tx['wifs'] = [wif_key]
+
+send_url = f"https://api.blockcypher.com/v1/{coin}/main/txs/send?token={api_key}"
+send_resp = requests.post(send_url, json=unsigned_tx, timeout=15)
+if send_resp.status_code != 201:
+raise Exception(f"Broadcast failed: {send_resp.text}")
+
+tx_hash = send_resp.json()['tx']['hash']
+return tx_hash, explorers[coin]
+
+except Exception as e:
+raise Exception(f"{coin.upper()} error: {str(e)}")
+
+# ======================
+# MAIN MENU
+# ======================
+def main():
+show_banner()
+hacker_print(f"{CYAN}Select target chain:{ENDC}")
+print(f"{RED}1.{ENDC} Ethereum (ETH, USDT, USDC, WBTC)")
+print(f"{RED}2.{ENDC} BSC (BNB, USDT)")
+print(f"{RED}3.{ENDC} Polygon (MATIC, USDT)")
+print(f"{RED}4.{ENDC} Bitcoin")
+print(f"{RED}5.{ENDC} Litecoin")
+
+choice = input(f"\n{PURPLE}Choice: {ENDC}").strip()
+
+if choice in ["1", "2", "3"]:
+chain_map = {"1": "eth", "2": "bsc", "3": "polygon"}
+chain = chain_map[choice]
+tokens = {
+"eth": ["ETH", "USDT", "USDC", "WBTC"],
+"bsc": ["BNB", "USDT"],
+"polygon": ["MATIC", "USDT"]
+}[chain]
+
+hacker_print(f"\n{CYAN}Available tokens:{ENDC} {', '.join(tokens)}")
+token = input(f"{PURPLE}Token: {ENDC}").strip().upper()
+if token not in tokens:
+hacker_print(f"{RED}[!] Invalid token{ENDC}")
+return
+
+pk = input(f"{PURPLE}Private key (0x...): {ENDC}").strip()
+to = input(f"{PURPLE}Recipient address: {ENDC}").strip()
+amt = float(input(f"{PURPLE}Amount: {ENDC}"))
+
+try:
+hacker_print(f"\n{YELLOW}[+] Initializing Flash Exodus protocol...{ENDC}")
+tx_hash = send_evm_transaction(chain, token, pk, to, amt)
+explorer = {
+"eth": "https://etherscan.io/tx/",
+"bsc": "https://bscscan.com/tx/",
+"polygon": "https://polygonscan.com/tx/"
+}[chain]
+
+hacker_print(f"\n{GREEN}[✓] TRANSACTION BROADCAST SUCCESS{ENDC}")
+print(f"{CYAN}🔗 {explorer}{tx_hash}{ENDC}")
+hacker_print(f"{PURPLE}💀 Developed by Flashbtclegit2{ENDC}")
+except Exception as e:
+hacker_print(f"{RED}[✗] ERROR: {str(e)}{ENDC}")
+
+elif choice in ["4", "5"]:
+coin = "btc" if choice == "4" else "ltc"
+hacker_print(f"\n{YELLOW}[+] {coin.upper()} MODE{ENDC}")
+hacker_print(f"{CYAN}🔑 Get BlockCypher API key at https://blockcypher.com{ENDC}")
+api_key = input(f"{PURPLE}API key: {ENDC}").strip()
+wif_key = input(f"{PURPLE}Private key (WIF format): {ENDC}").strip()
+to_addr = input(f"{PURPLE}Recipient address: {ENDC}").strip()
+amt = float(input(f"{PURPLE}Amount ({coin.upper()}): {ENDC}"))
+
+try:
+hacker_print(f"{YELLOW}[+] Broadcasting to {coin.upper()} network...{ENDC}")
+tx_hash, explorer = send_btc_ltc_transaction(coin, api_key, wif_key, to_addr, amt)
+hacker_print(f"\n{GREEN}[✓] SUCCESS! Transaction broadcast{ENDC}")
+print(f"{CYAN}🔗 {explorer}{tx_hash}{ENDC}")
+hacker_print(f"{PURPLE}💀 Developed by Flashbtclegit2{ENDC}")
+except Exception as e:
+hacker_print(f"{RED}[✗] ERROR: {str(e)}{ENDC}")
+
+else:
+hacker_print(f"{RED}[!] Invalid option{ENDC}")
+
+if __name__ == "__main__":
+try:
+main()
+except KeyboardInterrupt:
+hacker_print(f"\n{YELLOW}[!] Flash Exodus terminated{ENDC}")
